@@ -1,0 +1,8 @@
+﻿build/
+sdkconfig
+sdkconfig.old
+assets/
+*.bin
+*.elf
+*.map
+__pycache__/

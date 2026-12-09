@@ -1,0 +1,166 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "pn_reading_rails.h"
+#include <stdio.h>
+#include <string.h>
+
+static void slot_text(char *buf,size_t cap,uint8_t slot_kind,const pn_reader_bar_info_t *info,const pn_w_status_snapshot_t *st){
+    buf[0]=0;
+    switch(slot_kind){
+        case PN_SBAR_SLOT_TIME:snprintf(buf,cap,"%s",*st->clock?st->clock:"--:--");break;
+        case PN_SBAR_SLOT_CHAPTER:snprintf(buf,cap,"%s",(info->chapter && *info->chapter)?info->chapter:(info->book && *info->book)?info->book:"");break;
+        case PN_SBAR_SLOT_BOOK:snprintf(buf,cap,"%s",(info->book && *info->book)?info->book:"");break;
+        case PN_SBAR_SLOT_PROGRESS:if(info->book_basis>=0 && info->book_basis<=10000)snprintf(buf,cap,"书%d%%",info->book_basis/100);break;
+        case PN_SBAR_SLOT_CHAPTER_PERCENT:if(info->chapter_basis>=0)snprintf(buf,cap,"章%d%%",info->chapter_basis/100);break;
+        case PN_SBAR_SLOT_CHAPTER_PAGES:
+            if(info->chapter_page && info->chapter_pages)snprintf(buf,cap,"%u/%u",info->chapter_page,info->chapter_pages);
+            else snprintf(buf,cap,"…");
+            break;
+        case PN_SBAR_SLOT_SECTION:if(info->section && *info->section)snprintf(buf,cap,"%s",info->section);break;
+        default:break;
+    }
+}
+pn_status_t pn_sbar_slot(pn_font_t *ui,pn_frame_t *frame,uint8_t slot_kind,const pn_reader_bar_info_t *info,const pn_w_status_snapshot_t *st,int x,int w,int baseline,int bar_y,int bar_h,pn_align_t align){
+    if(slot_kind==PN_SBAR_SLOT_NONE || w<=4)return PN_OK;
+    if(slot_kind==PN_SBAR_SLOT_BATTERY){
+        int bw=32,bh=18,by=bar_y+(bar_h-bh)/2;
+        int bx=(align==PN_ALIGN_RIGHT)?(x+w-bw):(align==PN_ALIGN_CENTER)?(x+(w-bw)/2):x;
+        pn_w_battery_status(frame,bx,by,bw,bh,st->battery,st->charging,PN_UI_MUTED);
+        if(w>=bw+44){
+            char bp[12];if(st->battery>=0)snprintf(bp,sizeof bp,"%d%%",st->battery);else snprintf(bp,sizeof bp,"--%%");
+            if(align==PN_ALIGN_RIGHT)return pn_w_text_ex(ui,frame,bp,x,baseline,bx-x-6,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+            if(align==PN_ALIGN_LEFT)return pn_w_text_ex(ui,frame,bp,bx+bw+6,baseline,x+w-(bx+bw+6),PN_ALIGN_LEFT,PN_UI_MUTED,false);
+        }
+        return PN_OK;
+    }
+    char buf[96];slot_text(buf,sizeof buf,slot_kind,info,st);
+    if(!buf[0])return PN_OK;
+    return pn_w_text_ex(ui,frame,buf,x,baseline,w,align,PN_UI_MUTED,false);
+}
+static void slot_bounds(const uint8_t *slots,int *sx,int *sw){
+    // 5格宽：相邻槽位为空时，中间章节/书名槽自动向两侧扩展，左右槽也可向内侧空槽扩展，避免不必要截断。
+    // 5-slot spans: adjacent empty slots let middle/edge text expand cleanly without unnecessary truncation.
+    static const int x[5]={24,134,234,450,540},w[5]={104,96,216,86,120};
+    memcpy(sx,x,sizeof x);memcpy(sw,w,sizeof w);
+    if(slots[0]!=PN_SBAR_SLOT_NONE && slots[1]==PN_SBAR_SLOT_NONE && slots[2]==PN_SBAR_SLOT_NONE){sw[0]=360;}
+    else if(slots[0]!=PN_SBAR_SLOT_NONE && slots[1]==PN_SBAR_SLOT_NONE){sw[0]=200;}
+    if(slots[1]==PN_SBAR_SLOT_NONE && slots[3]==PN_SBAR_SLOT_NONE){sx[2]=140;sw[2]=392;}
+    else if(slots[1]==PN_SBAR_SLOT_NONE){sx[2]=140;sw[2]=304;}
+    else if(slots[3]==PN_SBAR_SLOT_NONE){sw[2]=304;}
+}
+static const pn_align_t aligns[5]={PN_ALIGN_LEFT,PN_ALIGN_LEFT,PN_ALIGN_CENTER,PN_ALIGN_RIGHT,PN_ALIGN_RIGHT};
+pn_status_t pn_sbar_row(pn_font_t *ui,pn_frame_t *frame,const uint8_t *slots,const pn_reader_bar_info_t *info,const pn_w_status_snapshot_t *st,int baseline,int text_y,int text_h){
+    int sx[5],sw[5];slot_bounds(slots,sx,sw);
+    pn_status_t s=PN_OK;
+    for(unsigned i=0;i<5 && s==PN_OK;i++){
+        if(slots[i]==PN_SBAR_SLOT_NONE)continue;
+        s=pn_sbar_slot(ui,frame,slots[i],info,st,sx[i],sw[i],baseline,text_y,text_h,aligns[i]);
+    }
+    return s;
+}
+
+pn_reading_rails_t pn_reading_rails(const pn_style_t *s,pn_status_bar_prefs_t cfg){
+    pn_reading_rails_t r={0};
+    if(!s->vertical || s->hide_bars)return r;
+    if(!cfg.enabled)cfg=pn_status_bar_prefs_default();
+    if(cfg.position==PN_SBAR_POS_OFF)return r;
+    bool left=cfg.position!=PN_SBAR_POS_TOP,right=cfg.position!=PN_SBAR_POS_BOTTOM;
+    int text=pn_status_bar_text_height(cfg.font_px),track=cfg.progress_bar==PN_SBAR_PROG_OFF?0:6;
+    r.left_w=left?text+track:0;r.right_w=right?text+(left?0:track):0;
+    int available=pn_style_body_width(s)-r.left_w-r.right_w-128;
+    int gap=available/(left+right)-5;
+    if(gap>cfg.margin_px)gap=cfg.margin_px;
+    if(gap<0)gap=0;
+    r.left=left?(gap+r.left_w+5)&~1:0;r.right=right?(gap+r.right_w+5)&~1:0;
+    r.left_x=pn_style_margin_left(s)+gap;r.right_x=684-pn_style_margin_right(s)-gap-r.right_w;
+    return r;
+}
+static pn_status_t upright_label(pn_font_t *font,pn_frame_t *f,const char *text,int x,int y,int width,int length,pn_align_t align){
+    if(!text || !*text)return PN_OK;
+    int pitch=font->pixels+2,limit=length/pitch,count=0;const char *p=text;
+    while(*p && count<limit){p++;while(((unsigned char)*p&0xc0)==0x80)p++;count++;}
+    y+=align==PN_ALIGN_CENTER?(length-count*pitch)/2:align==PN_ALIGN_RIGHT?length-count*pitch:0;
+    for(int i=0;i<count;i++){
+        size_t n=1;while(n<4 && ((unsigned char)text[n]&0xc0)==0x80)n++;
+        char cp[5]={0};memcpy(cp,text,n);text+=n;
+        pn_status_t st=pn_w_text_ex(font,f,(i+1==count && *text)?"…":cp,x,y+font->pixels,width,PN_ALIGN_CENTER,PN_UI_MUTED,false);
+        if(st!=PN_OK)return st;
+        y+=pitch;
+    }
+    return PN_OK;
+}
+// 数值和电池图标共用一行字模，整体顺时针转入槽位。/ Rotate the complete value and optional battery icon clockwise as one line.
+static pn_status_t rail_value(pn_pool_t *pool,pn_font_t *font,pn_frame_t *f,const char *text,int x,int y,int width,int length,pn_align_t align,bool battery,const pn_w_status_snapshot_t *st){
+    if(!*text || length<=0 || width<=0)return PN_OK;
+    int measured=0;
+    pn_status_t result=pn_w_text_width(font,text,&measured);
+    if(result!=PN_OK)return result;
+    const int icon_w=28,icon_h=16,gap=4;
+    int run=measured+2+(battery?gap+icon_w:0);
+    pn_frame_t mask={.width=run,.height=width,.stride=(size_t)(run+1)/2};
+    mask.pixels=pn_alloc_tagged(pool,PN_MEM_LAYOUT,mask.stride*width);
+    if(!mask.pixels)return PN_NO_MEMORY;
+    pn_frame_clear(&mask,15);
+    int baseline=width/2+font->pixels*3/8;
+    result=pn_w_text_ex(font,&mask,text,1,baseline,0,PN_ALIGN_LEFT,PN_UI_INK,false);
+    if(result==PN_OK){
+        if(battery)pn_w_battery_status(&mask,run-icon_w,(width-icon_h)/2,icon_w,icon_h,st->battery,st->charging,PN_UI_INK);
+        // 极长页码只在超出本槽时等比缩小；按字模覆盖率保留纸面。/ Fit oversized page counts to their slot and composite glyph coverage over the paper.
+        int span=run<length?run:length;
+        int thick=(width*span+run/2)/run;
+        if(thick<1)thick=1;
+        x+=(width-thick)/2;
+        if(align==PN_ALIGN_CENTER)y+=(length-span)/2;
+        if(align==PN_ALIGN_RIGHT)y+=length-span;
+        for(int v=0;v<thick;v++){
+            int row=thick==width?v:((2*v+1)*width)/(2*thick);
+            int dx=x+thick-1-v;
+            for(int u=0;u<span;u++){
+                int col=span==run?u:((2*u+1)*run)/(2*span);
+                int shade=pn_frame_get(&mask,col,row);
+                if(shade==15)continue;
+                int paper=pn_frame_get(f,dx,y+u);
+                pn_frame_pixel(f,dx,y+u,(paper*shade+PN_UI_MUTED*(15-shade)+7)/15);
+            }
+        }
+    }
+    pn_free(mask.pixels);
+    return result;
+}
+static pn_status_t paint_rail(pn_pool_t *pool,pn_font_t *font,pn_frame_t *f,const uint8_t *slots,const pn_reader_bar_info_t *info,const pn_w_status_snapshot_t *status,int x,int y,int width,int len,bool left,int progress,bool track){
+    int h=pn_status_bar_text_height(font->pixels),tx=x+(left?0:width-h),sx[5],sw[5];
+    slot_bounds(slots,sx,sw);pn_status_t result=PN_OK;
+    for(int i=0;i<5 && result==PN_OK;i++){
+        int at=sx[i]*len/684,w=(sx[i]+sw[i])*len/684-at;
+        if(slots[i]==PN_SBAR_SLOT_BOOK || slots[i]==PN_SBAR_SLOT_CHAPTER){
+            const char *label=slots[i]==PN_SBAR_SLOT_CHAPTER && info->chapter && *info->chapter?info->chapter:info->book;
+            result=upright_label(font,f,label,tx,y+at,h,w,aligns[i]);
+        }else if(slots[i]!=PN_SBAR_SLOT_NONE){
+            char text[96];bool battery=slots[i]==PN_SBAR_SLOT_BATTERY;
+            slot_text(text,sizeof text,slots[i],info,status);
+            if(battery){if(status->battery>=0)snprintf(text,sizeof text,"%d%%",status->battery);else strcpy(text,"--%");}
+            result=rail_value(pool,font,f,text,tx,y+at,h,w,aligns[i],battery,status);
+        }
+    }
+    if(result==PN_OK && track){
+        int px=left?x+width-4:x+1,at=24*len/684,size=len-2*at;
+        pn_frame_rect(f,px,y+at,2,size,12);
+        if(progress>=0 && progress<=10000)pn_frame_rect(f,px,y+at,3,size*progress/10000,PN_UI_INK);
+    }
+    return result;
+}
+pn_status_t pn_reading_rails_draw(pn_pool_t *pool,pn_font_t *font,pn_font_t *fallback,pn_frame_t *f,const pn_style_t *s,pn_status_bar_prefs_t cfg,const pn_reader_bar_info_t *info,const pn_w_status_snapshot_t *st,const pn_paper_t *paper,bool restore){
+    if(!cfg.enabled)cfg=pn_status_bar_prefs_default();
+    pn_reading_rails_t r=pn_reading_rails(s,cfg);if(!r.left_w && !r.right_w)return PN_OK;
+    int top=pn_style_body_top(s),len=pn_style_body_height(s),orig=font->pixels;
+    pn_status_t result=pn_font_size(font,cfg.font_px);pn_w_set_fallback(fallback);
+    int progress=cfg.progress_bar==PN_SBAR_PROG_CHAPTER?info->chapter_basis:info->book_basis;
+    for(int side=0;side<2 && result==PN_OK;side++){
+        bool left=side==0;int x=left?r.left_x:r.right_x,w=left?r.left_w:r.right_w;
+        if(!w)continue;
+        if(restore)result=pn_paper_clip_style(paper,s,f,x,top,w,len);
+        const uint8_t *slots=left && cfg.position==PN_SBAR_POS_DUAL?cfg.bottom_slots:cfg.slots;
+        bool track=cfg.progress_bar!=PN_SBAR_PROG_OFF && (left || !r.left_w);
+        if(result==PN_OK)result=paint_rail(pool,font,f,slots,info,st,x,top,w,len,left,progress,track);
+    }
+    pn_w_set_fallback(NULL);pn_status_t reset=pn_font_size(font,orig);return result==PN_OK?reset:result;
+}

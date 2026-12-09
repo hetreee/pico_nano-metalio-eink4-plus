@@ -1,0 +1,23 @@
+config READ_PICO_I2C_PORT
+    int "I2C port"
+    default 1
+
+config READ_PICO_I2C_FREQ_HZ
+    int "I2C frequency"
+    default 100000
+
+config READ_PICO_IOE_INT_GPIO
+    int "IO expander INT GPIO"
+    default 2
+
+config READ_PICO_TP_INT_GPIO
+    int "Touch INT GPIO"
+    default 5
+
+config READ_PICO_I2C_SDA_GPIO
+    int "I2C SDA GPIO"
+    default 0
+
+config READ_PICO_I2C_SCL_GPIO
+    int "I2C SCL GPIO"
+    default 1
