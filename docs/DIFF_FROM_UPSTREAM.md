@@ -237,7 +237,7 @@ idf.py -DPN_BLE_TURNER_BUILD=ON -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconf
 ### 4.2 进下载模式（三种办法，按成功率排序）
 
 1. **esptool 自动复位**（首选）：`--before default-reset` 会用 USB-Serial-JTAG 的复位序列把 ROM 拉进下载模式。
-2. **物理按键**：按住 **BOOT（GPIO61）** 不放 → 短按**电源键**（或重新上电）→ 松开 BOOT。屏幕无反应即已进 ROM 下载模式。
+2. **物理按键**：长按电源 8 秒关机后 → 按住 AI 键 + 短按电源 2 秒 → 松开（屏幕无反应即已进入 ROM 下载模式）。
 3. **已经在跑固件但 USB 被切成 OTG（U 盘模式）**：先在界面退出 U 盘模式（固件会 `ana_sw_set(true)` 切回 USJ，`device_usb_board.c:108-119`），再按 1/2 操作；否则电脑看到的是 U 盘而不是串口。
 
 ### 4.3 烧录命令
